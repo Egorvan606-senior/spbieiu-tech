@@ -16,10 +16,10 @@
    git --version
    ~~~
 
-2. Откройте репозиторий на GitHub, выберите **Code → HTTPS** и подставьте скопированный адрес. Для приватного репозитория сначала примите приглашение и войдите в тот же аккаунт.
+2. Примите приглашение в приватный репозиторий и войдите в GitHub под тем же аккаунтом. Склонируйте проект.
 
    ~~~sh
-   git clone <HTTPS-адрес-из-кнопки-Code> spbieiu-tech
+   git clone https://github.com/Egorvan606-senior/spbieiu-tech.git
    cd spbieiu-tech
    npm ci
    npm run build
