@@ -39,6 +39,8 @@ async function fixture(t) {
   await boot();
   const accounts = Object.fromEntries(readFileSync(join(dir, 'demo-accounts.txt'), 'utf8')
     .trim().split('\n').map((line) => line.split(': ')));
+  const [adminEmail, adminPassword] = readFileSync(join(dir, 'admin-account.txt'), 'utf8').trim().split(': ');
+  accounts[adminEmail] = adminPassword;
 
   async function request(path, { method = 'GET', body, token, origin = acceptedOrigin, headers = {}, guard = true } = {}) {
     const form = body instanceof FormData;
@@ -76,6 +78,57 @@ const sample = {
   goals: 'Проверить клиент и API', requirements: 'Хранить данные', stack: 'React и Express',
   due: '2027-01-15', outcome: 'Подтверждённое ТЗ', roles: 'Студент и преподаватель'
 };
+
+test('Администратор создаёт индивидуальные учётные записи и назначает преподавателя', async (t) => {
+  const { request, login, db } = await fixture(t);
+  const admin = await login('admin');
+  const student = await login('student');
+  const teacher = await login('teacher');
+  assert.equal((await request('/admin/users')).status, 401);
+  assert.equal((await request('/admin/users', { token: student })).status, 403);
+  assert.equal((await request('/admin/users', { token: teacher, method: 'POST', body: {} })).status, 403);
+  assert.equal((await request('/projects', { token: admin })).status, 403);
+  assert.equal((await request('/proposals', { token: admin })).status, 403);
+  const credentials = { email: 'ivanova@test.local', password: 'TestTeacherPassword-01',
+    role: 'teacher', fullName: 'Иванова Анна Сергеевна' };
+  const created = await request('/admin/users', { token: admin, method: 'POST', body: credentials });
+  assert.equal(created.status, 201);
+  assert.equal(created.json.fullName, credentials.fullName);
+  assert.equal('password' in created.json, false);
+  assert.equal((await request('/admin/users', { token: admin, method: 'POST', body: credentials })).status, 409);
+  const studentData = { role: 'student', email: 'petrov@test.local', fullName: 'Петров Пётр Иванович',
+    password: 'TestStudentPassword-01', teacherId: created.json.id };
+  assert.equal((await request('/admin/users', { token: admin, method: 'POST', body: { ...studentData, teacherId: 999999 } })).status, 422);
+  const createdStudent = await request('/admin/users', { token: admin, method: 'POST', body: studentData });
+  assert.equal(createdStudent.status, 201);
+  assert.equal(createdStudent.json.teacherName, credentials.fullName);
+  const userRow = db.prepare('SELECT password FROM users WHERE email=?').get(studentData.email);
+  assert.notEqual(userRow.password, studentData.password);
+  const list = await request('/admin/users', { token: admin });
+  assert.equal(list.status, 200);
+  assert.equal(list.json.some(user => 'password' in user), false);
+  const signIn = async (email, password) => {
+    const result = await request('/session', { method: 'POST', body: { email, password } });
+    return { status: result.status, token: result.response.headers.get('set-cookie')?.split(';')[0], user: result.json };
+  };
+  const newTeacher = await signIn(credentials.email, credentials.password);
+  const newStudent = await signIn(studentData.email, studentData.password);
+  assert.equal(newTeacher.status, 200);
+  assert.equal(newStudent.status, 200);
+  assert.equal(newStudent.user.profile.fullName, studentData.fullName);
+  const proposal = await request('/proposals', { token: newStudent.token, method: 'POST', body: sample });
+  assert.equal(proposal.status, 201);
+  const path = `/proposals/${proposal.json.id}`;
+  assert.equal((await request(path + '/submit', { token: newStudent.token, method: 'POST', body: sample })).status, 200);
+  assert.equal((await request(path, { token: newTeacher.token })).status, 200);
+  assert.equal((await request(path, { token: teacher })).status, 404);
+  assert.equal((await request(`/admin/users/${createdStudent.json.id}/password`, {
+    token: admin, method: 'PUT', body: { password: 'ReplacementPassword-02' }
+  })).status, 204);
+  assert.equal((await request('/session', { token: newStudent.token })).status, 401);
+  assert.equal((await signIn(studentData.email, studentData.password)).status, 401);
+  assert.equal((await signIn(studentData.email, 'ReplacementPassword-02')).status, 200);
+});
 
 test('Вход, права, сохранение профиля и выход', async (t) => {
   const { request, login } = await fixture(t);
@@ -274,6 +327,7 @@ test('Идемпотентность, перенос старого файла �
 test('Зашифрованный снимок работающей базы и изолированное восстановление', async (t) => {
   const { request, login, dir, restart } = await fixture(t);
   const token = await login('student');
+  await login('admin');
   const proposal = (await request('/proposals', { token, method: 'POST', body: sample })).json;
   const form = new FormData();
   const pdf = '%PDF-1.4\nisolated-test\n%%EOF\n';
@@ -299,6 +353,7 @@ test('Зашифрованный снимок работающей базы и �
     assert.equal(restored.prepare('SELECT fields FROM proposals WHERE id=?').get(proposal.id).fields, JSON.stringify(sample));
     assert.equal(Buffer.from(restored.prepare('SELECT content FROM attachment_contents').get().content).toString(), pdf);
     assert.equal(restored.prepare('SELECT count(*) AS total FROM sessions').get().total, 0);
+    assert.equal(restored.prepare('SELECT count(*) AS total FROM administrator_sessions').get().total, 0);
   } finally { restored.close(); }
   await restart({ dataDir: target });
   assert.equal((await request('/session', { token })).status, 401);

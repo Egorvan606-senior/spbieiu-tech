@@ -1,9 +1,10 @@
 export type Role = 'student' | 'teacher';
+export type AccountRole = Role | 'admin';
 export type Profile = {
   fullName: string; faculty: string; course: string; skills: string[];
   portfolio: string; links: string[];
 };
-export type User = { id: number; email: string; role: Role; profile: Profile };
+export type User = { id: number; email: string; role: AccountRole; profile: Profile };
 export type ProposalStatus = 'draft' | 'review' | 'revision' | 'accepted' | 'rejected';
 export const proposalStatuses: Record<ProposalStatus, string> = {
   draft: 'Черновик', review: 'На проверке', revision: 'На доработке', accepted: 'Принято', rejected: 'Отклонено'

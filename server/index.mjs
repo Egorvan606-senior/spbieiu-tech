@@ -10,6 +10,7 @@ import { projectRoutes } from './projects.mjs';
 import { proposalRoutes } from './proposals.mjs';
 import { protectRequests, security } from './security.mjs';
 import { HttpError, profileData } from './validation.mjs';
+import { adminRoutes } from './admin.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const dist = join(root, 'dist');
@@ -85,6 +86,11 @@ export function createApp({
   api.get('/health', (_request, response) => response.json({ status: 'ok' }));
   api.use(express.json({ limit: '64kb' }));
   security(api, db, { secureCookies, demo: !production });
+  adminRoutes(api, db);
+  api.use((request, _response, next) => {
+    if (request.account.role === 'admin') return next(new HttpError(403, 'У администратора нет доступа к учебным проектам.'));
+    next();
+  });
   api.put('/profile', (request, response) => {
     const profile = profileData(request.body, request.account.role);
     db.prepare('UPDATE users SET profile=? WHERE id=?').run(JSON.stringify(profile), request.account.id);
@@ -118,7 +124,7 @@ export function createApp({
     });
     app.get('/config.json', (_request, response) => response.set('Cache-Control', 'no-store').sendFile(join(dist, 'config.json')));
     app.use('/assets', express.static(join(dist, 'assets'), { dotfiles: 'deny', index: false, redirect: false }));
-    app.get(['/', '/profile', '/proposals', '/proposals/:id', '/projects', '/projects/:id'], (_request, response) =>
+    app.get(['/', '/profile', '/proposals', '/proposals/:id', '/projects', '/projects/:id', '/admin'], (_request, response) =>
       response.set('Cache-Control', 'no-store').sendFile(join(dist, 'index.html')));
   }
   app.use((_request, response) => response.status(404).end());

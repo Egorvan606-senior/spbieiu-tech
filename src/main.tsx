@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter, Link, Navigate, NavLink, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Link, Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom';
 import { api, ApiError } from './api';
 import type { Project, User } from './model';
 import { Alert, Empty, LoadState, message } from './ui';
@@ -11,14 +11,16 @@ import './style.css';
 const ProfilePage = lazy(() => import('./profile').then(({ ProfilePage }) => ({ default: ProfilePage })));
 const ProposalPage = lazy(() => import('./proposals').then(({ ProposalPage }) => ({ default: ProposalPage })));
 const ProposalsPage = lazy(() => import('./proposals').then(({ ProposalsPage }) => ({ default: ProposalsPage })));
+const AdminPage = lazy(() => import('./admin').then(({ AdminPage }) => ({ default: AdminPage })));
 
-const roleLabel = { student: 'Студент', teacher: 'Преподаватель' };
+const roleLabel = { student: 'Студент', teacher: 'Преподаватель', admin: 'Администратор' };
 
 function Brand() {
   return <div className="brand"><span className="brand-symbol" aria-hidden="true">Т</span><strong>СПбИЭиУ<span> Tech</span></strong></div>;
 }
 
 function Login({ onLogin }: { onLogin: (user: User) => void }) {
+  const adminEntry = useLocation().pathname === '/admin';
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [passwordVisible, setPasswordVisible] = useState(false);
@@ -28,7 +30,11 @@ function Login({ onLogin }: { onLogin: (user: User) => void }) {
     setBusy(true);
     setError('');
     try {
-      onLogin(await api<User>('/session', 'POST', { email: data.get('email'), password: data.get('password') }));
+      const user = await api<User>('/session', 'POST', { email: data.get('email'), password: data.get('password') });
+      if (adminEntry && user.role !== 'admin') {
+        await api('/session', 'DELETE');
+        setError('Для этого раздела нужна учётная запись администратора.');
+      } else onLogin(user);
     } catch (failure) { setError(message(failure)); }
     finally { setBusy(false); }
   }
@@ -39,7 +45,9 @@ function Login({ onLogin }: { onLogin: (user: User) => void }) {
         <p>Технические задания, сроки и результаты работы в одном пространстве.</p></div>
     </section>
     <section className="login-side"><form onSubmit={submit} className="login-form">
-      <div className="login-heading"><h2>Вход в систему</h2><p>Используй учётную запись, выданную для проекта.</p></div>
+      <div className="login-heading"><h2>{adminEntry ? 'Вход администратора' : 'Вход в систему'}</h2><p>{adminEntry
+        ? 'Управление учётными записями студентов и преподавателей.'
+        : 'Используй учётную запись, выданную для проекта.'}</p></div>
       <Alert text={error}/>
       <label>E-mail<input name="email" type="email" maxLength={180} required autoComplete="username" autoCapitalize="none"/></label>
       <div className="password-field">
@@ -48,6 +56,7 @@ function Login({ onLogin }: { onLogin: (user: User) => void }) {
           onClick={() => setPasswordVisible(!passwordVisible)}><Icon name={passwordVisible ? 'eye-off' : 'eye'}/></button>
       </div>
       <button className="primary full login-submit" disabled={busy}>{busy ? 'Вход…' : 'Войти'}</button>
+      <Link className="login-admin-link" to={adminEntry ? '/' : '/admin'}>{adminEntry ? 'Вход студента или преподавателя' : 'Вход администратора'}</Link>
     </form></section>
   </main>;
 }
@@ -96,28 +105,35 @@ function App() {
   if (session === undefined) return <div className="startup"><Brand/><LoadState error={initialError} retry={loadSession}/></div>;
   if (!session) return <Login onLogin={(user) => { setSession(user); setActionError(''); }}/>;
   const initials = session.profile.fullName.trim().split(/\s+/).slice(0, 2).map((part) => part[0]).join('');
+  const role = session.role;
+  const admin = role === 'admin';
   return <div className="workspace">
     <a className="skip-link" href="#content">Перейти к содержимому</a>
     <aside className="sidebar">
-      <Link to="/projects" aria-label="СПбИЭиУ Tech, проекты"><Brand/></Link>
+      <Link to={admin ? '/admin' : '/projects'} aria-label="СПбИЭиУ Tech"><Brand/></Link>
       <nav aria-label="Основное меню">
+        {admin ? <NavLink to="/admin"><Icon name="profile"/>Администрирование</NavLink> : <>
         <NavLink to="/projects"><Icon name="projects"/>Проекты</NavLink>
         <NavLink to="/proposals"><Icon name="document"/>{session.role === 'student' ? 'Мои ТЗ' : 'Рассмотрение ТЗ'}</NavLink>
         <NavLink to="/profile"><Icon name="profile"/>Профиль</NavLink>
+        </>}
       </nav>
       <footer className="nav-footer"><div className="account">
         <span className="avatar">{initials}</span><div><strong>{session.profile.fullName}</strong><small>{roleLabel[session.role]}</small></div>
       </div><button className="sign-out" onClick={logout} disabled={signingOut}><Icon name="logout"/>{signingOut ? 'Выход…' : 'Выйти'}</button></footer>
     </aside>
-    <main className="content" id="content" tabIndex={-1}><Alert text={actionError}/><Suspense fallback={<div className="panel loading" role="status">Загрузка раздела…</div>}><Routes>
+    <main className="content" id="content" tabIndex={-1}><Alert text={actionError}/><Suspense fallback={<div className="panel loading" role="status">Загрузка раздела…</div>}>{admin ? <Routes>
+      <Route path="/admin" element={<AdminPage/>}/>
+      <Route path="*" element={<Navigate to="/admin" replace/>}/>
+    </Routes> : <Routes>
       <Route path="/" element={<Navigate to="/projects" replace/>}/>
-      <Route path="/projects" element={<ProjectsPage role={session.role}/>}/>
-      <Route path="/projects/:id" element={<BoardPage role={session.role} initial={startingProject} consume={consumeProject}/>}/>
-      <Route path="/proposals" element={<ProposalsPage role={session.role}/>}/>
-      <Route path="/proposals/:id" element={<ProposalPage role={session.role}/>}/>
+      <Route path="/projects" element={<ProjectsPage role={role}/>}/>
+      <Route path="/projects/:id" element={<BoardPage role={role} initial={startingProject} consume={consumeProject}/>}/>
+      <Route path="/proposals" element={<ProposalsPage role={role}/>}/>
+      <Route path="/proposals/:id" element={<ProposalPage role={role}/>}/>
       <Route path="/profile" element={<ProfilePage user={session} onSave={setSession}/>}/>
       <Route path="*" element={<Empty title="Страница не найдена" text="Проверь адрес или вернись к проектам." to="/projects" action="К проектам"/>}/>
-    </Routes></Suspense></main>
+    </Routes>}</Suspense></main>
   </div>;
 }
 

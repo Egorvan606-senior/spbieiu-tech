@@ -15,6 +15,7 @@
 *.db-shm
 *.spbieiu-backup
 *demo-accounts.txt
+*admin-account.txt
 *.log
 *.local
 *.user

@@ -45,6 +45,18 @@ export function security(api, db, { secureCookies, demo }) {
   });
   const cleanUser = ({ id, email, role, profile }) => ({ id, email, role, profile: JSON.parse(profile) });
   const allowAccount = (user) => user && (demo || !user.email.toLowerCase().endsWith('@demo.local'));
+  const accountByEmail = (email) => db.prepare('SELECT * FROM users WHERE email=?').get(email)
+    ?? db.prepare("SELECT *, 'admin' AS role FROM administrators WHERE email=?").get(email);
+  const sessionAccount = (token, now) => db.prepare(`SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id
+      WHERE s.token=? AND s.expiration>?`).get(token, now)
+    ?? db.prepare(`SELECT a.*, 'admin' AS role FROM administrator_sessions s JOIN administrators a ON a.id=s.administrator_id
+      WHERE s.token=? AND s.expiration>?`).get(token, now);
+  function deleteSession(token) {
+    if (!token) return;
+    const hash = fingerprint(token);
+    db.prepare('DELETE FROM sessions WHERE token=?').run(hash);
+    db.prepare('DELETE FROM administrator_sessions WHERE token=?').run(hash);
+  }
   const increment = db.prepare(`INSERT INTO login_attempts(bucket,count,expires) VALUES (?,1,?)
     ON CONFLICT(bucket) DO UPDATE SET count=count+1 RETURNING count`);
 
@@ -65,7 +77,7 @@ export function security(api, db, { secureCookies, demo }) {
       throw new HttpError(429, 'Слишком много попыток. Попробуй через минуту.');
     }
     if (!valid) throw new HttpError(422, 'Введи e-mail и пароль.');
-    const user = db.prepare('SELECT * FROM users WHERE email = ?').get(login);
+    const user = accountByEmail(login);
     const [salt, hash] = user?.password.split(':') ?? ['f'.repeat(32), '0'.repeat(128)];
     const candidate = await derive(password, salt, 64);
     if (!timingSafeEqual(Buffer.from(hash, 'hex'), candidate) || !allowAccount(user)) {
@@ -74,10 +86,13 @@ export function security(api, db, { secureCookies, demo }) {
     const old = cookieToken(request);
     const token = randomBytes(32).toString('base64url');
     transaction(db, () => {
-      if (old) db.prepare('DELETE FROM sessions WHERE token = ?').run(fingerprint(old));
+      deleteSession(old);
       db.prepare('DELETE FROM sessions WHERE expiration <= ?').run(now);
-      db.prepare('INSERT INTO sessions(token,user_id,expiration) VALUES (?,?,?)')
-        .run(fingerprint(token), user.id, now + sessionAge);
+      db.prepare('DELETE FROM administrator_sessions WHERE expiration <= ?').run(now);
+      const insert = user.role === 'admin'
+        ? 'INSERT INTO administrator_sessions(token,administrator_id,expiration) VALUES (?,?,?)'
+        : 'INSERT INTO sessions(token,user_id,expiration) VALUES (?,?,?)';
+      db.prepare(insert).run(fingerprint(token), user.id, now + sessionAge);
     });
     response.cookie(sessionName, token, { ...cookieOptions(request), maxAge: sessionAge });
     response.json(cleanUser(user));
@@ -85,8 +100,7 @@ export function security(api, db, { secureCookies, demo }) {
 
   api.use((request, _response, next) => {
     const token = cookieToken(request);
-    const user = token && db.prepare(`SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id
-      WHERE s.token=? AND s.expiration>?`).get(fingerprint(token), Date.now());
+    const user = token && sessionAccount(fingerprint(token), Date.now());
     if (!allowAccount(user)) return next(new HttpError(401, 'Войди в систему.'));
     request.account = cleanUser(user);
     next();
@@ -95,7 +109,7 @@ export function security(api, db, { secureCookies, demo }) {
   api.get('/session', (request, response) => response.json(request.account));
 
   api.delete('/session', (request, response) => {
-    db.prepare('DELETE FROM sessions WHERE token = ?').run(fingerprint(cookieToken(request)));
+    transaction(db, () => deleteSession(cookieToken(request)));
     response.clearCookie(sessionName, cookieOptions(request)).sendStatus(204);
   });
 }

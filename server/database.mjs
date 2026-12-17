@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { chmodSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes, scryptSync } from 'node:crypto';
 
@@ -42,6 +42,14 @@ export function openDatabase(dataDir, { demo = true } = {}) {
     );
     CREATE TABLE IF NOT EXISTS sessions (
       token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      expiration INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS administrators (
+      id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE,
+      password TEXT NOT NULL, profile TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS administrator_sessions (
+      token TEXT PRIMARY KEY, administrator_id INTEGER NOT NULL REFERENCES administrators(id) ON DELETE CASCADE,
       expiration INTEGER NOT NULL
     );
     CREATE TABLE IF NOT EXISTS teacher_assignments (
@@ -105,6 +113,7 @@ export function openDatabase(dataDir, { demo = true } = {}) {
     migrateAttachments(db, dataDir);
     if (demo) {
       seed(db, dataDir);
+      seedAdministrator(db, dataDir);
       db.exec(`INSERT OR IGNORE INTO teacher_assignments(student_id,teacher_id)
         SELECT s.id,t.id FROM users s CROSS JOIN users t
         WHERE s.email='student@demo.local' AND s.role='student' AND t.email='teacher@demo.local' AND t.role='teacher'`);
@@ -114,6 +123,33 @@ export function openDatabase(dataDir, { demo = true } = {}) {
     db.close();
     throw error;
   }
+}
+
+function seedAdministrator(db, dataDir) {
+  const email = 'admin@demo.local';
+  if (db.prepare('SELECT id FROM administrators WHERE email=?').get(email)) return;
+  transaction(db, () => {
+    if (db.prepare('SELECT id FROM administrators WHERE email=?').get(email)) return;
+    if (db.prepare('SELECT id FROM users WHERE email=?').get(email)) {
+      throw new Error('Логин учебного администратора занят другой учётной записью.');
+    }
+    const file = join(dataDir, 'admin-account.txt');
+    let password;
+    if (existsSync(file)) {
+      if (!lstatSync(file).isFile()) throw new Error('Файл учётной записи администратора должен быть обычным файлом.');
+      const match = /^admin@demo\.local:\s*([^\s]{12,200})\s*$/.exec(readFileSync(file, 'utf8'));
+      if (!match) throw new Error('Некорректный файл admin-account.txt.');
+      password = match[1];
+    } else {
+      password = randomBytes(18).toString('base64url');
+      writeFileSync(file, `${email}: ${password}\n`, { mode: 0o600, flag: 'wx' });
+    }
+    privateFile(file);
+    db.prepare('INSERT INTO administrators(email,password,profile) VALUES (?,?,?)')
+      .run(email, hashPassword(password), JSON.stringify({
+        fullName: 'Администратор', faculty: '', course: '', skills: [], portfolio: '', links: []
+      }));
+  });
 }
 
 function migrateAttachments(db, dataDir) {

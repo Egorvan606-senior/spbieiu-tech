@@ -45,6 +45,7 @@ test('Приватные файлы исключены из dev и готово�
   });
   const url = `http://127.0.0.1:${http.address().port}`;
   assert.equal((await fetch(url + route)).status, 404);
+  assert.equal((await fetch(url + '/.data/' + basename(dir) + '/admin-account.txt')).status, 404);
   assert.equal((await fetch(url + '/api/health')).status, 200);
   assert.equal((await fetch(url + '/api/session')).status, 401);
   assert.throws(() => createApp({ dataDir: resolve('public', 'private') }), /DATA_DIR/);

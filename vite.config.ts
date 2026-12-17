@@ -14,7 +14,7 @@ export default defineConfig({
     fs: {
       allow: frontendFiles,
       deny: ['.env', '.env.*', '*.{crt,pem,key,p12,pfx,cer,der}', '.npmrc', '.yarnrc.yml', '**/.git/**',
-        '**/.[dD][aA][tT][aA]/**', '**/demo-accounts.txt', '**/*.sqlite*', '**/*.spbieiu-backup']
+        '**/.[dD][aA][tT][aA]/**', '**/demo-accounts.txt', '**/admin-account.txt', '**/*.sqlite*', '**/*.spbieiu-backup']
     },
     proxy: { '/api': 'http://127.0.0.1:3000' }
   }

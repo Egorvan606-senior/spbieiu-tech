@@ -94,7 +94,11 @@ export async function createBackup({ dataDir, destination, keyPath, retentionDay
     const copy = new DatabaseSync(snapshot);
     try {
       copy.exec(`PRAGMA journal_mode=DELETE; PRAGMA secure_delete=ON;
-        DELETE FROM sessions; DELETE FROM login_attempts; VACUUM;`);
+        DELETE FROM sessions; DELETE FROM login_attempts;`);
+      if (copy.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='administrator_sessions'").get()) {
+        copy.exec('DELETE FROM administrator_sessions');
+      }
+      copy.exec('VACUUM');
       verify(copy);
     } finally { copy.close(); }
     await encrypt(snapshot, partial, key);
