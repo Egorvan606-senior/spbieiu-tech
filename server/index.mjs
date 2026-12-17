@@ -97,12 +97,19 @@ export function createApp({
   app.use('/api', api);
 
   if (existsSync(join(dist, 'index.html'))) {
-    app.use((_request, response, next) => {
+    app.use((request, response, next) => {
       let connect = "'self'";
       try {
         const { apiBaseUrl } = JSON.parse(readFileSync(join(dist, 'config.json'), 'utf8'));
-        const url = new URL(apiBaseUrl);
-        if (['http:', 'https:'].includes(url.protocol)) connect += ` ${url.origin}`;
+        if (apiBaseUrl === '/api' || apiBaseUrl === '/api/') {
+          const board = /^\/projects\/(\d+)\/?$/.exec(request.path);
+          if (board && request.method === 'GET') {
+            response.set('Link', `</api/projects/${board[1]}/bootstrap>; rel=preload; as=fetch; crossorigin=use-credentials`);
+          }
+        } else {
+          const url = new URL(apiBaseUrl);
+          if (['http:', 'https:'].includes(url.protocol)) connect += ` ${url.origin}`;
+        }
       } catch {
         // Относительный адрес по умолчанию использует тот же источник.
       }
